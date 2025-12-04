@@ -18,7 +18,19 @@ export interface PlanSearchParams {
   pageSize?: number;
 }
 
+export interface PlanRecommendationCriteria {
+  budget?: number;
+  operator?: string;
+  city: string;
+  profile: string;
+}
+
 export async function fetchFilteredPlans(params: PlanSearchParams) {
   const { data } = await api.get("/plans/search", { params });
+  return data;
+}
+
+export async function fetchRecommendedPlans(params: PlanRecommendationCriteria) {
+  const { data } = await api.get("/plans/recommendation", { params });
   return data;
 }
