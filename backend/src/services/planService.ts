@@ -183,6 +183,36 @@ export const allPlansMock: Plan[] = [
   },
 ];
 
+export type Profile = "Gamer" | "Basico" | "Home office"
+
+export interface Weight {
+  speed: number;
+  price: number;
+  dataCap: number
+}
+
+export type ProfileWeights = {
+  [P in Profile]: Weight;
+}
+
+const profileWeights: ProfileWeights = {
+  "Gamer": {
+    speed: 0.7,
+    dataCap: 0.2,
+    price: 0.1,
+  },
+  "Home office": {
+    speed: 0.5,
+    dataCap: 0.3,
+    price: 0.2,
+  },
+  "Basico": {
+    speed: 0.1,
+    dataCap: 0.3,
+    price: 0.6,
+  }
+}
+
 export function getPlans(): Plan[] {
   return allPlansMock;
 }
@@ -191,33 +221,45 @@ export function getAllPlans(): Plan[] {
   return allPlansMock;
 }
 
-export function handleThing(
+export function applyPlanFilters(
   plans: Plan[],
   minSpeed?: number,
   maxPrice?: number
 ): Plan[] {
+  let filteredPlans = plans
+  if (minSpeed !== undefined) { 
+    filteredPlans = filterMinSpeed(filteredPlans, minSpeed);
+  }
+
+  if (maxPrice !== undefined) {
+    filteredPlans = filterMaxPrice(filteredPlans, maxPrice);
+  }
+
+  return filteredPlans;
+}
+
+
+export function filterMinSpeed(plans: Plan[], minSpeed: number) { 
   return plans
     .filter((plan) => {
       if (minSpeed) {
-        const speedValue = parseInt(plan.speed.replace("Mbps", ""));
+        const speedValue = parseSpeedPlan(plan.speed);
         if (speedValue < minSpeed) {
           return false;
         }
       }
       return true;
     })
+}
+
+export function filterMaxPrice(plans: Plan[], maxPrice: number) {
+  return plans
     .filter((plan) => {
       if (maxPrice && plan.price > maxPrice) {
         return false;
       }
       return true;
     })
-    .map((plan) => {
-      if (plan.price < 100) {
-        return { ...plan };
-      }
-      return plan;
-    });
 }
 
 export interface PlanSearchFilters {
@@ -236,6 +278,27 @@ export interface PaginatedPlans {
   page: number;
   pageSize: number;
   totalPages: number;
+}
+
+export interface RecommendationCriteria {
+  city: string;
+  budget?: number;
+  operator?: string;
+  profile: Profile;
+}
+
+export interface RecommendedPlans {
+  plans: Plan[];
+  bestPlan?: Plan;
+}
+
+export interface MinsMax { 
+  maxSpeed: number;
+  minSpeed: number;
+  maxCap: number;
+  minCap: number;
+  maxPrice: number;
+  minPrice: number;
 }
 
 let filteredPlansCache: Plan[] | null = null;
@@ -278,16 +341,8 @@ export function searchPlans(
         plan.name.toLowerCase().includes(filters.name!.toLowerCase())
       );
     }
-    filteredPlansCache = filtered;
+    filteredPlansCache = [...filtered].sort((a, b) => a.price - b.price);
     lastFiltersCache = filtersKey;
-  }
-
-  if (filteredPlansCache) {
-    if (page % 2 === 0) {
-      filteredPlansCache.sort((a, b) => b.price - a.price);
-    } else {
-      filteredPlansCache.sort((a, b) => a.price - b.price);
-    }
   }
 
   const total = filteredPlansCache ? filteredPlansCache.length : 0;
@@ -303,4 +358,84 @@ export function searchPlans(
     pageSize,
     totalPages,
   };
+}
+
+export function recommendPlans(filters: RecommendationCriteria): RecommendedPlans {
+  let filtered = allPlansMock.filter((plan) => plan.city === filters.city);
+
+  if (filters.operator !== undefined) {
+    filtered = filtered.filter((plan) => plan.operator === filters.operator)
+  }
+
+  if (filters.budget !== undefined) {
+    const budget = filters.budget
+    filtered = filtered.filter((plan) => plan.price <= budget)
+  }
+
+  if (filtered.length === 0) {
+    return {
+      plans: [],
+      bestPlan: undefined
+    }
+  }
+  
+  const minsMax = calculateMinMax(filtered)
+
+  const scored = filtered.map((plan) => ({
+    plan,
+    score: calculateScoreNormilized(plan, filters.profile, minsMax)
+  }))
+  
+  scored.sort((planA, planB) => {
+    if (planB.score !== planA.score) return planB.score - planA.score
+    return planA.plan.price - planB.plan.price
+  });
+
+  const bestPlan = scored[0].plan
+
+  return {
+    plans: scored.map((scoredPlan) => scoredPlan.plan),
+    bestPlan
+  }
+}
+
+function calculateMinMax(plans: Plan[]) { 
+  const speeds = plans.map(p => parseSpeedPlan(p.speed));
+  const dataCaps = plans.map(p => p.dataCap);
+  const prices = plans.map(p => p.price);
+  
+  const minsMax: MinsMax = {
+    maxSpeed: Math.max(...speeds),
+    minSpeed: Math.min(...speeds),
+    maxCap: Math.max(...dataCaps),
+    minCap: Math.min(...dataCaps),
+    maxPrice: Math.max(...prices),
+    minPrice: Math.min(...prices)
+  }
+
+  return minsMax
+}
+
+function normalizeRange(value: number, min: number, max: number): number {
+  if (max === min) return 0.5;
+  return (value - min) / (max - min);
+}
+
+function calculateScoreNormilized(plan: Plan, profile: Profile, minsMax: MinsMax): number {
+  const speed = parseSpeedPlan(plan.speed);
+  const weights = profileWeights[profile]
+
+  const normilizedSpeed = normalizeRange(speed, minsMax.minSpeed, minsMax.maxSpeed)
+  const normilizedCap = normalizeRange(plan.dataCap, minsMax.minCap, minsMax.maxCap)
+  const normilizedPrice = normalizeRange(plan.price, minsMax.minPrice, minsMax.maxPrice)
+
+  return normilizedSpeed * weights.speed + (1 - normilizedPrice) * weights.price + normilizedCap * weights.dataCap;
+}
+
+function parseSpeedPlan(speed: string) {
+  if (speed.includes("Gbps")) {
+    return parseFloat(speed.replace("Gbps", "")) * 1000;
+  }
+
+  return parseFloat(speed.replace("Mbps", ""));
 }
